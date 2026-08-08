@@ -3,9 +3,10 @@
  * Runs the test suite.
  *
  * There is no real database here — .env.local is a stub — so the modules are
- * compiled to .test-build/ and the compiled stub is copied over
- * .test-build/lib/supabase.js. Everything under test then talks to the stub
- * without any of it knowing, and no mocking library is needed.
+ * compiled to .test-build/ and the compiled stubs are copied over
+ * .test-build/lib/supabase.js and .test-build/lib/email.js. Everything under
+ * test then talks to them without any of it knowing, and no mocking library is
+ * needed.
  *
  * Node's own test runner does the rest, so the project gains no dependencies.
  */
@@ -38,13 +39,17 @@ if (tsc.status !== 0) {
   process.exit(tsc.status ?? 1)
 }
 
-const stub = join(BUILD, 'tests', 'support', 'supabase-stub.js')
-const target = join(BUILD, 'lib', 'supabase.js')
-if (!existsSync(stub)) {
-  console.error(`expected the compiled stub at ${stub}`)
-  process.exit(1)
+for (const [from, to] of [
+  ['supabase-stub.js', 'supabase.js'],
+  ['email-stub.js', 'email.js'],
+]) {
+  const stub = join(BUILD, 'tests', 'support', from)
+  if (!existsSync(stub)) {
+    console.error(`expected the compiled stub at ${stub}`)
+    process.exit(1)
+  }
+  copyFileSync(stub, join(BUILD, 'lib', to))
 }
-copyFileSync(stub, target)
 
 const files = readdirSync(join(BUILD, 'tests'))
   .filter(f => f.endsWith('.test.js'))

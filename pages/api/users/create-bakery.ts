@@ -1,5 +1,4 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
-import crypto from 'crypto'
 import { createBakery } from '../../../lib/db/bakeries'
 import { hashPassword } from '../../../lib/auth'
 import { supabaseAdmin } from '../../../lib/supabase'
@@ -8,6 +7,7 @@ import { clientIp } from '../../../lib/clientIp'
 import { sendVerificationEmail } from '../../../lib/email'
 import { appUrl } from '../../../lib/appUrl'
 import { requirePassword } from '../../../lib/validate'
+import { newVerificationToken } from '../../../lib/emailVerification'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).end()
@@ -37,7 +37,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (existing) return res.redirect(302, '/register?error=username_taken')
 
     const bakery = await createBakery(bakery_name)
-    const verificationToken = crypto.randomBytes(32).toString('hex')
+    const verificationToken = newVerificationToken()
     const perms = { dashboard: true, stock: true, produce: true, sales: true, cost: true, reports: true, users: true }
 
     const { data: newUser, error } = await supabaseAdmin.from('users').insert({
@@ -51,6 +51,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       status: 'active',
       email_verified: false,
       email_verification_token: verificationToken,
+      email_verification_sent_at: new Date().toISOString(),
     }).select().single()
 
     if (error || !newUser) return res.redirect(302, '/register?error=create_failed')
@@ -59,8 +60,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
       const verifyLink = appUrl(`/api/auth/verify-email?token=${verificationToken}`)
       await sendVerificationEmail(email.trim().toLowerCase(), verifyLink)
-    } catch {
-      // Non-critical — user can request resend later
+    } catch (e) {
+      // The account exists and cannot log in until this message arrives, so a
+      // silent failure here is a customer lost without anyone knowing. It is
+      // still not fatal — /verify-email offers a resend — but it is logged.
+      console.error('[create-bakery] verification email failed for', newUser.id, e)
     }
 
     // Redirect to a "check your email" page instead of logging in directly

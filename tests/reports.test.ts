@@ -2,6 +2,7 @@ import { test, describe, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { resetDb, seed, onRpc } from './support/db'
 import { buildReport } from '../lib/reports'
+import { businessToday } from '../lib/businessDay'
 import { createSales } from '../lib/db/sales'
 import { db } from './support/db'
 
@@ -30,7 +31,10 @@ const STOCK = [
 /** croissant: (500×0.004 + 250×0.03) / 20 = 0.475 ; cake: (300×0.004 + 200×0.006) / 10 = 0.24 */
 const UNIT_COST = { r1: 0.475, r2: 0.24 }
 
-const today = () => new Date().toISOString().slice(0, 10)
+// The bakery's day, not UTC's — buildReport bounds its ranges with
+// businessToday(), so a fixture keyed on the UTC date disagrees with it between
+// 21:00 and midnight UTC and this file fails for three hours every night.
+const today = () => businessToday()
 
 /**
  * Every aggregate is now called twice — once for the period and once for the

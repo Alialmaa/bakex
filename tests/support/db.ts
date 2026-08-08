@@ -43,3 +43,18 @@ export const callsTo = (target: string) => db().calls.filter(c => c.target === t
 export const setLatency = (ms: number) => { db().latencyMs = ms }
 
 export const daysFromNow = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString()
+
+export interface SentMail { kind: 'verification' | 'password-reset'; to: string; link: string }
+
+/** What the email stub recorded. Defined here rather than imported for the
+ *  same reason as db(): the stub is copied elsewhere before it runs. */
+export function outbox(): SentMail[] {
+  const g = globalThis as any
+  if (!g.__bakexMail) g.__bakexMail = []
+  return g.__bakexMail
+}
+
+export const resetOutbox = () => { (globalThis as any).__bakexMail = []; (globalThis as any).__bakexMailFails = null }
+
+/** Makes the next send throw, the way a bad API key or a blocked domain would. */
+export const failMail = (reason = 'send failed') => { (globalThis as any).__bakexMailFails = reason }

@@ -1,9 +1,27 @@
 import { Resend } from 'resend'
 
-const resend = new Resend(process.env.RESEND_API_KEY)
+/**
+ * The client is built on first use, not on import.
+ *
+ * `new Resend(undefined)` throws, and it used to run at module load — so a
+ * missing or misnamed RESEND_API_KEY did not degrade the mail, it took down
+ * every route that imports this file. Registration included: the module
+ * failed to load and the request became a 500 before any of its own code ran.
+ *
+ * Built lazily, a missing key is an error at send time, where the caller
+ * already handles one and the account is still created.
+ */
+let client: Resend | null = null
+
+function mailer(): Resend {
+  const key = process.env.RESEND_API_KEY
+  if (!key) throw new Error('RESEND_API_KEY is not set — no mail can be sent')
+  if (!client) client = new Resend(key)
+  return client
+}
 
 export async function sendVerificationEmail(to: string, verifyLink: string) {
-  const { error } = await resend.emails.send({
+  const { error } = await mailer().emails.send({
     from: 'Bakex <noreply@bakexsystem.com>',
     to,
     subject: 'تأكيد البريد الإلكتروني — Bakex',
@@ -33,7 +51,7 @@ export async function sendVerificationEmail(to: string, verifyLink: string) {
 }
 
 export async function sendPasswordResetEmail(to: string, resetLink: string) {
-  const { error } = await resend.emails.send({
+  const { error } = await mailer().emails.send({
     from: 'Bakex <noreply@bakexsystem.com>',
     to,
     subject: 'إعادة تعيين كلمة المرور — Bakex',

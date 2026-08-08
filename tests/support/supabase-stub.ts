@@ -31,7 +31,7 @@ function store(): StubDb {
 
 const wait = (ms: number) => (ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve())
 
-type Filter = { op: 'eq' | 'gte' | 'lte' | 'neq'; col: string; val: any }
+type Filter = { op: 'eq' | 'gte' | 'lte' | 'neq' | 'ilike'; col: string; val: any }
 
 function applyFilters(rows: any[], filters: Filter[]) {
   return rows.filter(row =>
@@ -39,6 +39,14 @@ function applyFilters(rows: any[], filters: Filter[]) {
       const v = row[f.col]
       if (f.op === 'eq') return v === f.val
       if (f.op === 'neq') return v !== f.val
+      if (f.op === 'ilike') {
+        // Case-insensitive, with % as the wildcard, like PostgREST's ilike.
+        if (typeof v !== 'string') return false
+        const pattern = String(f.val)
+          .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          .replace(/%/g, '.*')
+        return new RegExp(`^${pattern}$`, 'i').test(v)
+      }
       if (f.op === 'gte') return v >= f.val
       return v <= f.val
     })
@@ -94,6 +102,7 @@ function builder(table: string, kind: 'select' | 'insert' | 'update' | 'delete',
     select: (_cols?: string, o?: any) => { if (o) opts = { ...opts, ...o }; return api },
     eq: (col: string, val: any) => { filters.push({ op: 'eq', col, val }); return api },
     neq: (col: string, val: any) => { filters.push({ op: 'neq', col, val }); return api },
+    ilike: (col: string, val: any) => { filters.push({ op: 'ilike', col, val }); return api },
     gte: (col: string, val: any) => { filters.push({ op: 'gte', col, val }); return api },
     lte: (col: string, val: any) => { filters.push({ op: 'lte', col, val }); return api },
     order: (col: string, o?: { ascending?: boolean }) => { orderBy = { col, asc: o?.ascending !== false }; return api },

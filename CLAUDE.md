@@ -84,6 +84,10 @@ deploying** code that calls them.
   Raising it changes what customers pay — a pricing decision, not a code fix.
 - **Rate limits**: password success may reset the *account* counter; the
   *access-code* counter is never reset (see the comment in `login.ts`).
+- **Check the error on every write whose success you report.** `verify-email`
+  discarded the update error and redirected to the success page regardless, so
+  the page said the address was confirmed while the row still said it was not —
+  and the only symptom was being refused at login with no explanation.
 
 ## Two different costs — don't mix them
 
@@ -129,6 +133,26 @@ daylight saving. The SQL side must agree: `sales_daily_totals` buckets with
 `AT TIME ZONE 'Asia/Riyadh'` since `006`, so **apply 006 before deploying** or
 the chart buckets in UTC while the cards above it are bounded in Riyadh time.
 
+## Email verification
+
+`email_verified` **defaults to TRUE**, so the login gate only applies to accounts
+from `create-bakery.ts`, which sets it to FALSE explicitly. The join flow in
+`request.ts` never sets it and never collects an address, so those users bypass
+verification entirely. Whether that should change is a product decision.
+
+The token is **kept after verification**, not cleared: `email_verified` is
+checked first, so it is inert, and keeping it is what lets a second click say
+"already verified" instead of "invalid link". Mail clients prefetch links.
+
+Expiry lives in `lib/emailVerification.ts` so the 24 hours the email promises
+and the 24 hours the server enforces are one constant. A null
+`email_verification_sent_at` (issued before `007`) counts as valid — the point
+is to stop locking people out.
+
+`/api/auth/resend-verification` is the recovery path. Without it a failed send
+left an account that could not log in, could not re-register because the
+username was taken, and could only be repaired by hand in SQL.
+
 ## Testing without a real database
 
 ```
@@ -141,10 +165,20 @@ All three run on every push and pull request (`.github/workflows/ci.yml`).
 
 `.env.local` is a stub, so nothing here can reach Supabase. `scripts/test.mjs`
 compiles `lib/`, `pages/api/` and `tests/` to `.test-build/`, then copies the
-compiled `tests/support/supabase-stub.js` over `.test-build/lib/supabase.js`.
-Every module under test then talks to the stub without knowing it, which is why
-the project needs no mocking library — and no test framework either, since
-Node's own runner does the rest.
+compiled stubs over `.test-build/lib/supabase.js` and `.test-build/lib/email.js`.
+Every module under test then talks to them without knowing it, which is why the
+project needs no mocking library — and no test framework either, since Node's
+own runner does the rest.
+
+**Mail is stubbed by file copy, not by intercepting `fetch`** — the Resend SDK
+binds its transport internally, so replacing `globalThis.fetch` leaves it
+failing with "Unable to fetch data". `outbox()`, `resetOutbox()` and
+`failMail()` in `tests/support/db.ts` are the handles.
+
+**The rate limiter falls back to an in-process counter** when the RPC is not
+stubbed, and it outlives a test. Any test that calls a limited route more than
+a handful of times must `resetRateLimit(key)` in `beforeEach`, or a later test
+gets a 429 that looks like a bug in the route.
 
 Fixtures live on `globalThis`, reached through `tests/support/db.ts`
 (`seed`, `onRpc`, `failWith`, `setLatency`, `calls`). The stub and that helper
