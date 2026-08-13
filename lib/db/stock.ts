@@ -66,6 +66,49 @@ export async function adjustStockQty(name: string, bakery_id: string, delta: num
   if (error) throw error
 }
 
+/**
+ * What one invoice line did to stock.
+ *
+ * `missing` is the common one and the reason this reports at all: a product
+ * with no stock row — never produced, or renamed since it was — used to be
+ * indistinguishable from a clean deduction, because an UPDATE that matches no
+ * rows is not an error.
+ */
+export type StockSaleOutcome = 'ok' | 'short' | 'missing' | 'invalid'
+
+export interface StockSaleLine {
+  item_name: string
+  requested: number
+  deducted: number
+  outcome: StockSaleOutcome
+}
+
+/**
+ * Takes the goods an invoice sold out of stock, in one transaction.
+ *
+ * One call rather than a statement per line: the rows are locked together, so
+ * a second till cannot interleave, and the caller gets back what each line
+ * actually did instead of having to assume it worked.
+ */
+export async function sellStock(
+  bakery_id: string,
+  items: { name: string; qty: number }[],
+): Promise<StockSaleLine[]> {
+  if (!items.length) return []
+  const { data, error } = await supabaseAdmin.rpc('sell_stock', {
+    p_bakery_id: bakery_id,
+    p_items: items.map(i => ({ name: i.name, qty: i.qty })),
+  })
+  if (error) throw error
+  // NUMERIC comes back as a string over PostgREST.
+  return ((data as any[]) || []).map(r => ({
+    item_name: String(r.item_name ?? ''),
+    requested: Number(r.requested) || 0,
+    deducted: Number(r.deducted) || 0,
+    outcome: r.outcome as StockSaleOutcome,
+  }))
+}
+
 /** Count of materials below their minimum, counted in Postgres. */
 export async function getLowStockCount(bakery_id: string): Promise<number> {
   const { data, error } = await supabaseAdmin.rpc('low_stock_count', { p_bakery_id: bakery_id })

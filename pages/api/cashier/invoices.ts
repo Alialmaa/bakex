@@ -2,7 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next'
 import { requireAuth } from '../../../lib/auth'
 import { supabaseAdmin } from '../../../lib/supabase'
 import { createSales } from '../../../lib/db/sales'
-import { adjustStockQty } from '../../../lib/db/stock'
+import { sellStock } from '../../../lib/db/stock'
 import { apiError } from '../../../lib/apiError'
 import { businessToday, dayStart, dayEnd, monthStart as monthStartOf, isOnDay } from '../../../lib/businessDay'
 
@@ -147,19 +147,38 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       console.error('Sales sync error:', e)
     }
 
-    // 3. Deduct finished goods from stock (items added to stock during produce step)
-    //    One statement per item. Reading the quantity and writing back the
-    //    difference meant two tills selling the same product at once both read
-    //    the same figure, and one of the deductions was lost.
+    // 3. Take the finished goods out of stock.
+    //
+    //    This used to be a loop of `adjust_stock_qty` calls whose result nobody
+    //    looked at, and the common case did nothing: that function is an UPDATE
+    //    with a WHERE clause, so a product with no stock row — one that has
+    //    never been produced, or was renamed after it was — matched nothing and
+    //    returned success. Sales passed straight through inventory and the till
+    //    printed a receipt that gave no hint of it.
+    //
+    //    The invoice itself is never rolled back over this. The money has
+    //    already changed hands; the honest outcome is a completed sale plus a
+    //    warning, not a failed checkout for goods the customer is holding.
+    let stock_warnings: {
+      name: string; requested: number; deducted: number; reason: string
+    }[] = []
+
     try {
-      for (const item of safeItems) {
-        await adjustStockQty(item.name, bakery_id, -item.qty)
+      const lines = await sellStock(bakery_id, safeItems.map(i => ({ name: i.name, qty: i.qty })))
+      stock_warnings = lines
+        .filter(l => l.outcome !== 'ok')
+        .map(l => ({ name: l.item_name, requested: l.requested, deducted: l.deducted, reason: l.outcome }))
+      if (stock_warnings.length) {
+        console.warn('[invoices] stock not fully deducted', invoice.invoice_number, stock_warnings)
       }
     } catch (e) {
-      console.error('Stock deduction error:', e)
+      console.error('[invoices] stock deduction failed', invoice.invoice_number, e)
+      stock_warnings = safeItems.map(i => ({
+        name: i.name, requested: i.qty, deducted: 0, reason: 'failed',
+      }))
     }
 
-    return res.status(200).json(invoice)
+    return res.status(200).json({ ...invoice, stock_warnings })
   }
 
   res.status(405).end()

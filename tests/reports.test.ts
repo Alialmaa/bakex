@@ -4,6 +4,7 @@ import { resetDb, seed, onRpc } from './support/db'
 import { buildReport } from '../lib/reports'
 import { createSales } from '../lib/db/sales'
 import { db } from './support/db'
+import { businessToday } from '../lib/businessDay'
 
 /**
  * The reports page renders on the server and then refreshes itself from the API
@@ -30,7 +31,14 @@ const STOCK = [
 /** croissant: (500×0.004 + 250×0.03) / 20 = 0.475 ; cake: (300×0.004 + 200×0.006) / 10 = 0.24 */
 const UNIT_COST = { r1: 0.475, r2: 0.24 }
 
-const today = () => new Date().toISOString().slice(0, 10)
+/**
+ * The bakery's date, not UTC's. With `toISOString()` here this whole file went
+ * red for the three hours between midnight and 3am Riyadh, when `buildReport`
+ * had already moved to the next day and the fixtures had not — so `isCurrent`
+ * was false for the current window and every aggregate answered with the
+ * comparison period's numbers.
+ */
+const today = () => businessToday()
 
 /**
  * Every aggregate is now called twice — once for the period and once for the

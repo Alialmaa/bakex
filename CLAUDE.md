@@ -49,6 +49,7 @@ All four are applied to the current production database.
 | `002_rate_limit_and_atomicity.sql` | `rate_limits` table, `rate_limit_hit`, `produce_recipe`, `adjust_stock_qty`, the `(bakery_id, name)` unique index on stock |
 | `003_missing_objects.sql` | `invoices`, `audit_log`, `invoice_seq`, `next_invoice_seq` — objects the code assumed but no migration created |
 | `004_reporting_aggregates.sql` | `sales_revenue`, `sales_by_recipe`, `sales_daily_totals`, `purchase_cost`, `production_by_recipe`, `low_stock_count`, `low_stock_items` |
+| `008_sell_stock.sql` | `sell_stock` — deducts a whole invoice in one transaction and reports what each line did |
 
 **Any new SQL function needs `GRANT EXECUTE ... TO service_role`** after its
 `REVOKE`. The API connects as `service_role`; without the grant the call fails
@@ -78,8 +79,15 @@ deploying** code that calls them.
 - **Email links come from `APP_URL`, never `req.headers.host`.** The host header
   is attacker-controlled; using it lets a reset link point at another server.
 - **Stock movements go through the SQL functions** (`produce_recipe`,
-  `adjust_stock_qty`), not read-then-write in JS, or concurrent requests lose
-  updates / double-spend materials.
+  `adjust_stock_qty`, `sell_stock`), not read-then-write in JS, or concurrent
+  requests lose updates / double-spend materials.
+- **An UPDATE that matches no rows is not an error.** `adjust_stock_qty` is a
+  bare `UPDATE … WHERE name = …`, so selling a product with no stock row
+  deducted nothing and returned success — invoices passed through inventory
+  untouched for months and no log line said so. Selling goes through
+  `sell_stock`, which reports `ok` / `short` / `missing` per line; the route
+  returns them as `stock_warnings` and the till shows them. Any new movement
+  must say how many rows it touched.
 - **`VAT_RATE` in `pages/api/cashier/invoices.ts` is 0** by deliberate choice.
   Raising it changes what customers pay — a pricing decision, not a code fix.
 - **Rate limits**: password success may reset the *account* counter; the
@@ -123,6 +131,11 @@ midnight to 3am the UTC date is still yesterday's — the hours a bakery is busi
 | `dayStart(d)` / `dayEnd(d)` | `d + 'T00:00:00'` / a bare date as an upper bound |
 | `dayStamp(d)` | `new Date(d + 'T12:00:00')` — parsed in the *server's* zone |
 | `isOnDay(instant, d)` | `created_at.startsWith(d)` |
+
+This applies to **test fixtures too**. `tests/reports.test.ts` keyed its stubs on
+a UTC `today()`, so between midnight and 3am Riyadh `buildReport` asked for one
+day and the fixtures answered for another — the whole file went red for three
+hours every night and green again by morning.
 
 `BUSINESS_OFFSET` is a fixed `+03:00` because Saudi Arabia has never observed
 daylight saving. The SQL side must agree: `sales_daily_totals` buckets with

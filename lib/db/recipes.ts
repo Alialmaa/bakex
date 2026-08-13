@@ -27,7 +27,10 @@ export async function createRecipe(bakery_id: string, recipe: {
     .from('recipes')
     .insert({
       bakery_id,
-      name: recipe.name,
+      // Trimmed at the source. The stock row for the finished goods is created
+      // from this name, and the till sends a trimmed one, so a stray space here
+      // is a product that can be sold but never deducted.
+      name: recipe.name.trim(),
       batch_unit: recipe.batch_unit || recipe.output_unit || 'حبة',
       units_per_batch: recipe.units_per_batch || recipe.output_qty || 1,
       output_qty: recipe.units_per_batch || recipe.output_qty || 1,
@@ -46,7 +49,7 @@ export async function updateRecipe(id: string, bakery_id: string, recipe: Partia
   output_qty: number; output_unit: string; sell_price: number; ingredients: any[]
 }>) {
   const update: any = {}
-  if (recipe.name !== undefined) update.name = recipe.name
+  if (recipe.name !== undefined) update.name = recipe.name.trim()
   if (recipe.batch_unit !== undefined) update.batch_unit = recipe.batch_unit
   if (recipe.units_per_batch !== undefined) { update.units_per_batch = recipe.units_per_batch; update.output_qty = recipe.units_per_batch }
   if (recipe.output_qty !== undefined) update.output_qty = recipe.output_qty

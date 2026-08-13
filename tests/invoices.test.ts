@@ -1,6 +1,6 @@
 import { test, describe, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { db, resetDb, seed, onRpc, daysFromNow } from './support/db'
+import { db, resetDb, seed, onRpc, failWith, daysFromNow } from './support/db'
 import { signToken, invalidateUserCache } from '../lib/auth'
 import { invalidateSubscriptionCache } from '../lib/subscription'
 import handler from '../pages/api/cashier/invoices'
@@ -42,9 +42,39 @@ beforeEach(() => {
   seed('bakeries', [{ id: 'b1', subscription_status: 'active', trial_ends_at: null, subscription_ends_at: daysFromNow(90) }])
   seed('invoices', [])
   seed('sales', [])
+  seed('stock', [{ id: 's1', bakery_id: 'b1', name: 'كرواسون', qty: 20 }])
   onRpc('next_invoice_seq', () => 1)
-  onRpc('adjust_stock_qty', () => null)
+  onRpc('sell_stock', sellStock)
 })
+
+/**
+ * Stands in for `sell_stock` from migration 008, with the same semantics: match
+ * on the trimmed name, floor at zero, and say what actually happened to each
+ * line rather than reporting success for an UPDATE that touched nothing.
+ */
+function sellStock({ p_bakery_id, p_items }: any) {
+  return (p_items || []).map((item: any) => {
+    const name = String(item.name ?? '').trim()
+    const qty = Number(item.qty)
+    if (!name || !(qty > 0)) return { item_name: name, requested: qty || 0, deducted: 0, outcome: 'invalid' }
+
+    const row = (db().tables['stock'] || [])
+      .filter((s: any) => s.bakery_id === p_bakery_id && String(s.name).trim() === name)
+      .sort((a: any, b: any) => Number(b.name === name) - Number(a.name === name))[0]
+
+    if (!row) return { item_name: name, requested: qty, deducted: 0, outcome: 'missing' }
+
+    const before = Number(row.qty)
+    row.qty = Math.max(0, before - qty)
+    return {
+      item_name: name, requested: qty, deducted: before - row.qty,
+      outcome: before >= qty ? 'ok' : 'short',
+    }
+  })
+}
+
+const stockQty = (name: string) =>
+  db().tables['stock'].find((s: any) => s.name === name)?.qty
 
 describe('POST /api/cashier/invoices', () => {
   test('computes the total from the items and ignores the one it was sent', async () => {
@@ -110,14 +140,82 @@ describe('POST /api/cashier/invoices', () => {
     assert.equal(db().tables['invoices'].length, 0)
   })
 
-  test('deducts stock through the SQL function, not a read-then-write', async () => {
-    // Two tills selling at once both read the same figure and one deduction was
-    // lost, so the movement has to be a single statement in the database.
+  test('selling takes the goods out of stock', async () => {
     const { req, res } = mock({ items: [{ name: 'كرواسون', qty: 3, price: 12 }] })
     await handler(req, res)
-    const moves = db().calls.filter(c => c.target === 'adjust_stock_qty')
-    assert.equal(moves.length, 1)
-    assert.equal(moves[0].args.p_delta ?? moves[0].args.delta ?? moves[0].args.p_qty, -3)
+    assert.equal(res.code, 200)
+    assert.equal(stockQty('كرواسون'), 17)
+    assert.deepEqual(res.body.stock_warnings, [])
+  })
+
+  test('deducts through the SQL function, in one call, not a read-then-write', async () => {
+    // Two tills selling at once both read the same figure and one deduction was
+    // lost, so the whole movement has to be one statement in the database.
+    const { req, res } = mock({
+      items: [{ name: 'كرواسون', qty: 3, price: 12 }, { name: 'كرواسون', qty: 1, price: 12 }],
+    })
+    await handler(req, res)
+    const moves = db().calls.filter(c => c.target === 'sell_stock')
+    assert.equal(moves.length, 1, 'one round trip for the whole basket')
+    assert.equal(db().calls.filter(c => c.target === 'adjust_stock_qty').length, 0)
+    assert.equal(stockQty('كرواسون'), 16)
+  })
+
+  test('a product with no stock row is reported, not silently skipped', async () => {
+    // This is the bug. `adjust_stock_qty` is an UPDATE with a WHERE clause, so a
+    // recipe that has never been produced matched no rows and returned success:
+    // the sale went through, stock never moved, and nothing anywhere said so.
+    const { req, res } = mock({ items: [{ name: 'كيك', qty: 2, price: 20 }] })
+    await handler(req, res)
+    assert.equal(res.code, 200, 'the customer is holding the goods; the sale stands')
+    assert.deepEqual(res.body.stock_warnings, [
+      { name: 'كيك', requested: 2, deducted: 0, reason: 'missing' },
+    ])
+  })
+
+  test('selling more than stock says is there floors at zero and says so', async () => {
+    seed('stock', [{ id: 's1', bakery_id: 'b1', name: 'كرواسون', qty: 2 }])
+    const { req, res } = mock({ items: [{ name: 'كرواسون', qty: 5, price: 12 }] })
+    await handler(req, res)
+    assert.equal(stockQty('كرواسون'), 0, 'never negative')
+    assert.deepEqual(res.body.stock_warnings, [
+      { name: 'كرواسون', requested: 5, deducted: 2, reason: 'short' },
+    ])
+  })
+
+  test('a stray space in the stored name still matches', async () => {
+    // The till trims the product name before it reaches the invoice; the stock
+    // row is written by produce_recipe with the recipe's name exactly as typed.
+    seed('stock', [{ id: 's1', bakery_id: 'b1', name: 'كرواسون ', qty: 20 }])
+    const { req, res } = mock({ items: [{ name: ' كرواسون ', qty: 3, price: 12 }] })
+    await handler(req, res)
+    assert.deepEqual(res.body.stock_warnings, [])
+    assert.equal(db().tables['stock'][0].qty, 17)
+  })
+
+  test('another bakery\'s stock is not touched', async () => {
+    seed('stock', [
+      { id: 's1', bakery_id: 'b1', name: 'كرواسون', qty: 20 },
+      { id: 's2', bakery_id: 'b2', name: 'كرواسون', qty: 99 },
+    ])
+    const { req, res } = mock({ items: [{ name: 'كرواسون', qty: 3, price: 12 }] })
+    await handler(req, res)
+    assert.equal(db().tables['stock'][0].qty, 17)
+    assert.equal(db().tables['stock'][1].qty, 99)
+  })
+
+  test('a failed deduction still completes the sale, and warns on every line', async () => {
+    // The money has changed hands. Failing the checkout for goods the customer
+    // is already holding is worse than a completed sale with a warning — but
+    // returning a clean receipt, which is what it used to do, is worse still.
+    failWith('rpc:sell_stock', 'permission denied for function sell_stock')
+    const { req, res } = mock({ items: [{ name: 'كرواسون', qty: 3, price: 12 }] })
+    await handler(req, res)
+    assert.equal(res.code, 200)
+    assert.equal(db().tables['invoices'].length, 1)
+    assert.deepEqual(res.body.stock_warnings, [
+      { name: 'كرواسون', requested: 3, deducted: 0, reason: 'failed' },
+    ])
   })
 
   test('VAT stays at zero, matching what the cashier has always sent', async () => {

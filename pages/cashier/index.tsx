@@ -6,11 +6,25 @@ import { fmtDate, fmtTime } from '../../lib/datetime'
 import { businessToday, dayStart, dayEnd, monthStart as monthStartOf, isOnDay } from '../../lib/businessDay'
 
 interface CartItem { id: string; name: string; price: number; qty: number }
+interface StockWarning { name: string; requested: number; deducted: number; reason: string }
 interface Invoice {
   id: string; invoice_number: string; customer_name?: string
   items: CartItem[]; total: number; subtotal_excl_vat?: number
   vat_amount?: number; vat_rate?: number
   payment_method: string; created_at: string
+  stock_warnings?: StockWarning[]
+}
+
+/**
+ * Why a line did not come out of stock. `missing` is the one that matters:
+ * a product with no stock row has nothing to deduct from, which for a bakery
+ * means it was sold without ever being recorded as produced.
+ */
+const STOCK_WARNING: Record<string, string> = {
+  missing: 'غير موجود في المخزون — سجّل إنتاجه أولاً',
+  short: 'الكمية في المخزون أقل من المباع',
+  invalid: 'بيانات الصنف غير صالحة',
+  failed: 'تعذّر الاتصال بالمخزون',
 }
 
 const PURPLE = '#6366f1'
@@ -454,6 +468,23 @@ export default function CashierPage({ user, products, bakeryName, bakerySettings
             <div style={{ fontSize: 32, fontWeight: 800, color: '#1e293b', letterSpacing: '-1px', marginBottom: 20 }}>
               {Number(receipt.total).toFixed(2)} <span style={{ fontSize: 14, fontWeight: 500, color: '#94a3b8' }}>ر.س</span>
             </div>
+
+            {/* The sale is done either way — but a sale inventory never saw is
+                worth a line on the screen, not a silent line in a server log. */}
+            {receipt.stock_warnings && receipt.stock_warnings.length > 0 && (
+              <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 12, padding: '12px 14px', marginBottom: 16, textAlign: 'right' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#92400e', marginBottom: 6 }}>
+                  لم يُخصم من المخزون
+                </div>
+                {receipt.stock_warnings.map((w, i) => (
+                  <div key={i} style={{ fontSize: 12, color: '#a16207', lineHeight: 1.9 }}>
+                    <b>{w.name}</b> — {STOCK_WARNING[w.reason] || 'تعذّر الخصم'}
+                    {w.reason === 'short' && ` (خُصم ${w.deducted} من ${w.requested})`}
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <button onClick={() => { setSelectedInvoice(receipt); setReceipt(null) }}
                 style={{ background: PURPLE, color: '#fff', border: 'none', borderRadius: 10, padding: '11px', fontSize: 13.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
