@@ -16,16 +16,24 @@ interface Invoice {
 }
 
 /**
- * Why a line did not come out of stock. `missing` is the one that matters:
- * a product with no stock row has nothing to deduct from, which for a bakery
- * means it was sold without ever being recorded as produced.
+ * Why a line did not come out of stock.
+ *
+ * Which of these can appear depends on the bakery's `sale_deducts` setting:
+ * `not_produced` only under 'finished', `no_recipe` / `no_ingredients` /
+ * `missing` only under 'ingredients', where the name shown is the material that
+ * ran out rather than the product that was sold.
  */
 const STOCK_WARNING: Record<string, string> = {
-  missing: 'غير موجود في المخزون — سجّل إنتاجه أولاً',
-  short: 'الكمية في المخزون أقل من المباع',
-  invalid: 'بيانات الصنف غير صالحة',
+  not_produced: 'غير موجود في المخزون — سجّل إنتاجه أولاً',
+  no_recipe: 'ما له وصفة، فما في مواد تُخصم',
+  no_ingredients: 'وصفته بلا مكونات',
+  missing: 'المادة غير موجودة في المخزون',
+  short: 'الكمية في المخزون أقل من المطلوب',
+  invalid: 'بيانات غير صالحة',
   failed: 'تعذّر الاتصال بالمخزون',
 }
+
+const fmtQty = (n: number) => Number(n.toFixed(3)).toString()
 
 const PURPLE = '#6366f1'
 const PURPLE_DARK = '#4f46e5'
@@ -479,7 +487,7 @@ export default function CashierPage({ user, products, bakeryName, bakerySettings
                 {receipt.stock_warnings.map((w, i) => (
                   <div key={i} style={{ fontSize: 12, color: '#a16207', lineHeight: 1.9 }}>
                     <b>{w.name}</b> — {STOCK_WARNING[w.reason] || 'تعذّر الخصم'}
-                    {w.reason === 'short' && ` (خُصم ${w.deducted} من ${w.requested})`}
+                    {w.reason === 'short' && ` (خُصم ${fmtQty(w.deducted)} من ${fmtQty(w.requested)})`}
                   </div>
                 ))}
               </div>

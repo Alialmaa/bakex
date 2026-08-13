@@ -9,11 +9,31 @@ const BUSINESS_TYPES = [
   'صيدلية', 'محل ملابس', 'محل إلكترونيات', 'خدمات', 'أخرى',
 ]
 
+/**
+ * The two models are mutually exclusive, which is why this is a choice and not
+ * a fallback: 'finished' assumes a production step already took the materials
+ * out and put the goods in, 'ingredients' takes the materials out at the till.
+ * Doing both deducts the same flour twice.
+ */
+const DEDUCT_MODES = [
+  {
+    value: 'ingredients',
+    title: 'المواد الخام (بدون تسجيل إنتاج)',
+    body: 'بيع الصنف يخصم مكوّناته من المخزون مباشرة حسب الوصفة. المخزون يعرض المواد الخام فقط — دقيق، سكر، زبدة.',
+  },
+  {
+    value: 'finished',
+    title: 'المنتج الجاهز (مع تسجيل إنتاج)',
+    body: 'تسجّل الإنتاج فيُخصم من المواد الخام ويدخل المنتج للمخزون، ثم البيع يخصم المنتج نفسه. المخزون يعرض ما هو موجود على الرف.',
+  },
+]
+
 export default function SettingsPage({ user }: any) {
   const { lang, setLang } = useLang()
   const [form, setForm] = useState({
     name: '', vat_number: '', cr_number: '',
     address: '', city: '', phone: '', business_type: '',
+    sale_deducts: 'ingredients',
   })
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -57,6 +77,7 @@ export default function SettingsPage({ user }: any) {
           city: d.city || '',
           phone: d.phone || '',
           business_type: d.business_type || '',
+          sale_deducts: d.sale_deducts || 'ingredients',
         })
       }
       setLoading(false)
@@ -128,6 +149,31 @@ export default function SettingsPage({ user }: any) {
               <label style={{ fontSize: 12.5, fontWeight: 500, color: '#374151', display: 'block', marginBottom: 6 }}>العنوان</label>
               <input value={form.address} onChange={e => set('address', e.target.value)} placeholder="حي النزهة، شارع الملك فهد" />
             </div>
+          </div>
+        </div>
+
+        {/* How a sale moves stock */}
+        <div className="card">
+          <div className="card-title" style={{ marginBottom: 18, paddingBottom: 12, borderBottom: '1px solid #f1f5f9' }}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#16a679" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            خصم المخزون عند البيع
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {DEDUCT_MODES.map(m => (
+              <label key={m.value} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '12px 14px', borderRadius: 10, cursor: 'pointer', border: `1.5px solid ${form.sale_deducts === m.value ? '#16a679' : '#e2e8f0'}`, background: form.sale_deducts === m.value ? 'rgba(22,166,121,0.04)' : '#fff' }}>
+                <input type="radio" name="sale_deducts" value={m.value} checked={form.sale_deducts === m.value}
+                  onChange={() => set('sale_deducts', m.value)} style={{ marginTop: 3, accentColor: '#16a679' }} />
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 600, color: '#1e293b', marginBottom: 3 }}>{m.title}</div>
+                  <div style={{ fontSize: 12.5, color: '#64748b', lineHeight: 1.8 }}>{m.body}</div>
+                </div>
+              </label>
+            ))}
+          </div>
+
+          <div style={{ marginTop: 12, fontSize: 12, color: '#a16207', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '10px 12px', lineHeight: 1.8 }}>
+            اختر واحداً فقط. لو خصمت المواد الخام عند البيع <b>وأنت تسجّل الإنتاج</b>، الدقيق ينخصم مرتين على نفس الكمية.
           </div>
         </div>
 

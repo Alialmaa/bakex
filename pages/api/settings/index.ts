@@ -16,6 +16,15 @@ const EDITABLE: Record<string, number> = {
 
 const ADMIN_ONLY = ['vat_number', 'cr_number']
 
+/**
+ * Which stock a sale comes out of. Not in EDITABLE because it is a choice, not
+ * a length-limited string, and getting it wrong double-counts every sale:
+ * 'finished' expects a production step to have put the goods into stock, while
+ * 'ingredients' takes the recipe's raw materials out at the till. Running both
+ * would deduct the same flour twice, so it is one or the other.
+ */
+const SALE_DEDUCTS = ['finished', 'ingredients']
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const user = await requireAuth(req, res)
   if (!user) return
@@ -25,7 +34,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method === 'GET') {
     const { data, error } = await supabaseAdmin
       .from('bakeries')
-      .select('id,name,code,vat_number,cr_number,address,city,phone,business_type')
+      .select('id,name,code,vat_number,cr_number,address,city,phone,business_type,sale_deducts')
       .eq('id', bakery_id)
       .single()
     if (error) return apiError(res, error, 'settings')
@@ -70,6 +79,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(400).json({ error: `${field} must be at most ${max} characters` })
       }
       patch[field] = trimmed || null
+    }
+
+    if (body.sale_deducts !== undefined) {
+      if (!SALE_DEDUCTS.includes(body.sale_deducts)) {
+        return res.status(400).json({ error: 'sale_deducts is invalid' })
+      }
+      patch.sale_deducts = body.sale_deducts
     }
 
     if (!Object.keys(patch).length) return res.status(400).json({ error: 'Nothing to update' })

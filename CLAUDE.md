@@ -50,6 +50,7 @@ All four are applied to the current production database.
 | `003_missing_objects.sql` | `invoices`, `audit_log`, `invoice_seq`, `next_invoice_seq` — objects the code assumed but no migration created |
 | `004_reporting_aggregates.sql` | `sales_revenue`, `sales_by_recipe`, `sales_daily_totals`, `purchase_cost`, `production_by_recipe`, `low_stock_count`, `low_stock_items` |
 | `008_sell_stock.sql` | `sell_stock` — deducts a whole invoice in one transaction and reports what each line did |
+| `009_sale_deducts_ingredients.sql` | `bakeries.sale_deducts`; teaches `sell_stock` to deduct raw materials instead of finished goods |
 
 **Any new SQL function needs `GRANT EXECUTE ... TO service_role`** after its
 `REVOKE`. The API connects as `service_role`; without the grant the call fails
@@ -88,6 +89,15 @@ deploying** code that calls them.
   `sell_stock`, which reports `ok` / `short` / `missing` per line; the route
   returns them as `stock_warnings` and the till shows them. Any new movement
   must say how many rows it touched.
+- **`bakeries.sale_deducts` picks which stock a sale comes out of, and the two
+  are mutually exclusive.** `finished` expects a production step to have taken
+  the materials out and put the goods in, so the sale deducts the product.
+  `ingredients` has no production step, so the sale deducts the recipe's
+  materials at the till (amount × qty ÷ `units_per_batch`). Doing both takes the
+  same flour out twice. `sell_stock` reads the setting itself rather than taking
+  it as an argument, so the API and the database cannot disagree about which
+  model is in force. New bakeries default to `ingredients`; 009 backfilled
+  existing ones to `finished` only where `production_log` had rows.
 - **`VAT_RATE` in `pages/api/cashier/invoices.ts` is 0** by deliberate choice.
   Raising it changes what customers pay — a pricing decision, not a code fix.
 - **Rate limits**: password success may reset the *account* counter; the
