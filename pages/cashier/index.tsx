@@ -28,6 +28,7 @@ export default function CashierPage({ user, products, bakeryName, bakerySettings
   const [invoicesLoaded, setInvoicesLoaded] = useState(false)
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null)
   const [loading, setLoading] = useState(false)
+  const [checkoutError, setCheckoutError] = useState('')
   const [receipt, setReceipt] = useState<Invoice | null>(null)
   const [invoiceSearch, setInvoiceSearch] = useState('')
   const printRef = useRef<HTMLDivElement>(null)
@@ -54,9 +55,24 @@ export default function CashierPage({ user, products, bakeryName, bakerySettings
   const itemCount = cart.reduce((s, i) => s + i.qty, 0)
   const change = payMethod === 'cash' ? (parseFloat(cashGiven) || 0) - total : 0
 
+  /**
+   * A failed checkout used to do nothing at all: there was no `else`, so a
+   * refused permission, an expired subscription, a rejected line or a server
+   * error all ended with the spinner stopping and the screen unchanged. The
+   * cashier was left pressing the button, with the reason only ever written to
+   * a server log nobody reads.
+   */
+  const CHECKOUT_ERROR: Record<number, string> = {
+    400: 'في صنف غير صالح في السلة — راجع الكميات والأسعار.',
+    401: 'انتهت الجلسة. سجّل الدخول مرة أخرى.',
+    402: 'انتهى الاشتراك. جدّده من صفحة الفواتير لمتابعة البيع.',
+    403: 'حسابك لا يملك صلاحية البيع. اطلب من المالك تفعيلها.',
+  }
+
   const handleCheckout = async () => {
     if (cart.length === 0) return
     setLoading(true)
+    setCheckoutError('')
     try {
       const res = await fetch('/api/cashier/invoices', {
         method: 'POST',
@@ -70,7 +86,15 @@ export default function CashierPage({ user, products, bakeryName, bakerySettings
         setCashGiven('')
         setCustomerName('')
         setInvoicesLoaded(false)
+        return
       }
+      // The cart is deliberately left as it is: the customer is still standing
+      // there, and re-ringing twelve items is worse than showing the reason.
+      const data = await res.json().catch(() => ({} as any))
+      setCheckoutError(data.error && res.status === 400 ? data.error
+        : CHECKOUT_ERROR[res.status] || `تعذّر إصدار الفاتورة (${res.status}). حاول مرة أخرى.`)
+    } catch {
+      setCheckoutError('تعذّر الاتصال بالخادم. تحقق من الشبكة وحاول مرة أخرى.')
     } finally { setLoading(false) }
   }
 
@@ -344,6 +368,12 @@ export default function CashierPage({ user, products, bakeryName, bakerySettings
                       <span style={{ fontSize: 14, fontWeight: 800, color: change >= 0 ? '#16a34a' : '#dc2626' }}>{change.toFixed(2)} ر.س</span>
                     </div>
                   )}
+                </div>
+              )}
+
+              {checkoutError && (
+                <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: 10, padding: '10px 12px', fontSize: 12.5, lineHeight: 1.8, marginBottom: 10 }}>
+                  {checkoutError}
                 </div>
               )}
 

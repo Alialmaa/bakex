@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { requireAuth } from '../../../lib/auth'
+import { requireAuth, isSuperAdmin } from '../../../lib/auth'
 import { supabaseAdmin } from '../../../lib/supabase'
 import { createSales } from '../../../lib/db/sales'
 import { adjustStockQty } from '../../../lib/db/stock'
@@ -50,7 +50,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method === 'POST') {
     // `cashier` used to be tested here too, but it is absent from ALLOWED_PERMS
     // in the user routes, so it could never be granted and the check was dead.
-    if (!user.perms?.sales) return res.status(403).json({ error: 'Forbidden' })
+    // `/api/sales` lets a super admin through and this did not, so the same
+    // account could record a sale and not issue the invoice for it. The message
+    // names the missing permission: "Forbidden" alone sent owners hunting
+    // through the code to find out what the till wanted.
+    if (!user.perms?.sales && !isSuperAdmin(user)) {
+      return res.status(403).json({ error: 'This account does not have the sales permission.' })
+    }
     const { customer_name, items, payment_method } = req.body
 
     if (!Array.isArray(items) || items.length === 0) {

@@ -129,3 +129,27 @@ describe('POST /api/cashier/invoices', () => {
     assert.equal(invoice.total, 100, 'raising VAT is a pricing decision, not something a request can do')
   })
 })
+
+/**
+ * The till could not issue an invoice and said nothing at all — the checkout
+ * handler had no `else`, so every refusal ended with the spinner stopping and
+ * the screen unchanged. These pin the statuses the UI now has to explain.
+ */
+describe('POST /api/cashier/invoices — refusals are legible', () => {
+  test('a super admin is not refused where /api/sales lets them through', async () => {
+    seed('users', [{ ...CASHIER, role: 'super_admin', perms: {} }])
+    invalidateUserCache(CASHIER.id)
+    const { req, res } = mock({ items: [{ name: 'كرواسون', qty: 1, price: 12 }] })
+    await handler(req, res)
+    assert.equal(res.code, 200, 'recording a sale and invoicing it must agree on who may')
+  })
+
+  test('a missing sales permission says which permission is missing', async () => {
+    seed('users', [{ ...CASHIER, perms: { stock: true } }])
+    invalidateUserCache(CASHIER.id)
+    const { req, res } = mock({ items: [{ name: 'كرواسون', qty: 1, price: 12 }] })
+    await handler(req, res)
+    assert.equal(res.code, 403)
+    assert.match(res.body.error, /sales permission/i, 'not a bare "Forbidden"')
+  })
+})
