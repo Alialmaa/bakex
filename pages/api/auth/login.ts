@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { supabaseAdmin } from '../../../lib/supabase'
+import { findUserByUsername } from '../../../lib/db/users'
 import { comparePassword, hashPassword, signToken, setAuthCookie } from '../../../lib/auth'
 import { timingSafeEqualStr } from '../../../lib/crypto'
 import { checkRateLimit, peekRateLimit, resetRateLimit, RATE_LIMITS } from '../../../lib/rateLimit'
@@ -33,8 +34,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(401).json({ error: 'Invalid credentials' })
   }
 
-  const { data: user } = await supabaseAdmin
-    .from('users').select('*').eq('username', username).single()
+  const user = await findUserByUsername(username)
 
   if (!user) return failed()
 
@@ -54,9 +54,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (!valid) return failed()
 
-  if (user.status === 'pending')
+  // The guard in resolveSession accepts `active` and nothing else, so anything
+  // this allowed through that was not exactly `active` produced a login that
+  // "succeeded" — cookie and all — and was then rejected by every page, with no
+  // message and no way out. Two definitions of "allowed in", one allowlist now.
+  const status = user.status ?? 'active'
+  if (status === 'pending')
     return res.status(403).json({ error: 'Account pending approval. Please contact admin.' })
-  if (user.status === 'rejected')
+  if (status !== 'active')
     return res.status(403).json({ error: 'Account access denied.' })
 
   // Email verification check (skip for super_admin)

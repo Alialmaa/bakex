@@ -1,13 +1,41 @@
 import { supabaseAdmin } from '../supabase'
 import { hashPassword, invalidateUserCache } from '../auth'
 
-export async function getUserByUsername(username: string) {
+/**
+ * `%` and `_` are wildcards to ILIKE, and the pattern here is whatever the
+ * visitor typed. Unescaped, a username of `%` matches the only account on a
+ * one-user bakery.
+ */
+const likeEscape = (s: string) => s.replace(/[\\%_]/g, c => `\\${c}`)
+
+/**
+ * Finds an account by username, ignoring case and surrounding spaces.
+ *
+ * Matching used to be `.eq('username', username)`, which is case-sensitive in
+ * Postgres. iOS capitalises the first letter of a text input that does not say
+ * otherwise, so a cashier typing `ahmad` on an iPad sent `Ahmad` and was told
+ * the credentials were invalid — with no way to tell why. The same comparison
+ * guarded uniqueness at signup, so `Ahmad` and `ahmad` could both exist as
+ * separate accounts with separate passwords.
+ *
+ * Every lookup and the uniqueness check now go through this one function, so
+ * the two can no longer disagree about what counts as the same username.
+ */
+export async function findUserByUsername(username: string) {
+  const name = username.trim()
+  if (!name) return null
   const { data } = await supabaseAdmin
     .from('users')
     .select('*')
-    .eq('username', username)
-    .single()
+    .ilike('username', likeEscape(name))
+    .limit(1)
+    .maybeSingle()
   return data
+}
+
+/** @deprecated Use findUserByUsername — this one is case-sensitive. */
+export async function getUserByUsername(username: string) {
+  return findUserByUsername(username)
 }
 
 export async function listUsers(bakery_id: string) {
@@ -99,18 +127,18 @@ export async function createUser(params: {
   name: string; username: string; password: string
   role: string; perms: object; bakery_id: string; status: string
 }) {
-  const { data: existing } = await supabaseAdmin
-    .from('users')
-    .select('id')
-    .eq('username', params.username)
-    .single()
+  // Case-insensitively, so `Ahmad` can no longer be registered alongside
+  // `ahmad` as a second account that login may or may not pick.
+  const existing = await findUserByUsername(params.username)
   if (existing) throw new Error('Username already taken')
 
   const { data, error } = await supabaseAdmin
     .from('users')
     .insert({
       name: params.name,
-      username: params.username,
+      // Trimmed at the source: a trailing space is invisible in the admin's
+      // form and makes the account unreachable by the name they think it has.
+      username: params.username.trim(),
       password_hash: hashPassword(params.password),
       role: params.role,
       perms: params.perms,

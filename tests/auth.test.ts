@@ -225,3 +225,31 @@ describe('hasValidSession — used by the login pages', () => {
     assert.equal(await hasValidSession(req(tokenFor())), false)
   })
 })
+
+/**
+ * Signing in used to take two or three attempts. `logout` bumps token_version
+ * and clears the cache of the process that handled it, but _vc is per-process:
+ * on Vercel the page after login lands on another instance, which answers from
+ * a snapshot taken before the bump and rejects a token that is perfectly valid.
+ */
+describe('resolveSession — a stale cache must not reject a fresh token', () => {
+  test('a version mismatch is re-read from the database before refusing', async () => {
+    // Warm this process's cache at the old version, the way browsing before
+    // logging out does.
+    assert.ok(await hasValidSession(req(tokenFor())))
+
+    // logout/password-change bumps the row; this process is never told.
+    seed('users', [{ ...USER, token_version: 4 }])
+
+    const r = await requirePage(req(tokenFor(USER, { tv: 4 })), { anyPerm: ['reports'] })
+    assert.ok(!isRedirect(r), 'the token carries the version the database now holds')
+  })
+
+  test('a genuinely revoked token is still refused', async () => {
+    // The re-read must not become a way for an old token to talk its way in:
+    // the fresh row disagrees with it too.
+    seed('users', [{ ...USER, token_version: 9 }])
+    const r = await requirePage(req(tokenFor(USER, { tv: 3 })), { anyPerm: ['reports'] })
+    assert.ok(isRedirect(r))
+  })
+})

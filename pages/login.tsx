@@ -282,16 +282,22 @@ export default function LoginPage() {
 
               <div style={{ marginBottom: 14 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>{isAR ? 'اسم المستخدم' : 'Username'}</div>
+                {/* iOS capitalises the first letter of a text input unless told
+                    not to, which turned `ahmad` into `Ahmad` and failed login. */}
                 <input type="text" value={username} onChange={e => setUsername(e.target.value)}
                   placeholder={isAR ? 'اسم المستخدم' : 'Username'} dir="ltr"
+                  autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username"
                   onKeyDown={e => e.key === 'Enter' && handleLogin()} />
               </div>
 
               <div style={{ marginBottom: 8 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600, color: '#374151', marginBottom: 6 }}>{isAR ? 'كلمة المرور' : 'Password'}</div>
                 <div style={{ position: 'relative' }}>
+                  {/* Revealing the password swaps the field to type="text",
+                      which on iOS brings autocapitalisation with it. */}
                   <input type={showPass ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)}
                     placeholder="••••••••" dir="ltr"
+                    autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="current-password"
                     onKeyDown={e => e.key === 'Enter' && handleLogin()} />
                   <button onClick={() => setShowPass(!showPass)}
                     style={{ position: 'absolute', [isAR ? 'left' : 'right']: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', fontSize: 14, padding: 4 }}>

@@ -75,10 +75,10 @@ export function invalidateUserCache(userId: string) {
   _vc.delete(userId)
 }
 
-async function loadUserState(userId: string): Promise<UserState | null> {
+async function loadUserState(userId: string, fresh = false): Promise<UserState | null> {
   const now = Date.now()
   const hit = _vc.get(userId)
-  if (hit && now - hit.t < VC_TTL) return hit.state
+  if (!fresh && hit && now - hit.t < VC_TTL) return hit.state
 
   const { data, error } = await supabaseAdmin
     .from('users')
@@ -121,7 +121,23 @@ async function resolveSession(tokenUser: any): Promise<any | null> {
   // as invalid rather than as a reason to skip the checks below.
   if (typeof tokenUser.tv !== 'number') return null
 
-  const state = await loadUserState(tokenUser.id)
+  let state = await loadUserState(tokenUser.id)
+
+  // A version mismatch is the one case where the cache is the likely culprit
+  // rather than the token. `logout` bumps token_version and clears the cache of
+  // the process that served it — but _vc is per-process, and on Vercel the next
+  // page lands on a different instance, which keeps the old version for up to
+  // VC_TTL. Logging straight back in then bounced off every page until the
+  // entry expired, which is why signing in appeared to need two or three tries.
+  //
+  // The token was signed from a fresh read at login, so one uncached re-read
+  // settles it. A genuinely revoked session fails this read too, so the
+  // revocation guarantee is unchanged; the cost is one query on a path that is
+  // rare by construction.
+  if (state && state.tokenVersion !== tokenUser.tv) {
+    state = await loadUserState(tokenUser.id, true)
+  }
+
   if (!state) return null
   if (state.tokenVersion !== tokenUser.tv) return null
   if (state.status !== 'active') return null

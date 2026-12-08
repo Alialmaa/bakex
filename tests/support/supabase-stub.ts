@@ -31,7 +31,26 @@ function store(): StubDb {
 
 const wait = (ms: number) => (ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve())
 
-type Filter = { op: 'eq' | 'gte' | 'lte' | 'neq'; col: string; val: any }
+type Filter = { op: 'eq' | 'gte' | 'lte' | 'neq' | 'ilike'; col: string; val: any }
+
+/**
+ * PostgREST's `ilike`: case-insensitive, `%` matches any run and `_` any single
+ * character, both escapable with a backslash. Modelled here rather than reduced
+ * to a lowercase comparison, because the escaping is the part worth testing —
+ * the pattern is user input on the login path.
+ */
+function ilikeMatches(value: unknown, pattern: string) {
+  if (typeof value !== 'string') return false
+  let rx = ''
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]
+    if (c === '\\' && i + 1 < pattern.length) { rx += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); continue }
+    if (c === '%') { rx += '.*'; continue }
+    if (c === '_') { rx += '.'; continue }
+    rx += c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^${rx}$`, 'i').test(value)
+}
 
 function applyFilters(rows: any[], filters: Filter[]) {
   return rows.filter(row =>
@@ -39,6 +58,7 @@ function applyFilters(rows: any[], filters: Filter[]) {
       const v = row[f.col]
       if (f.op === 'eq') return v === f.val
       if (f.op === 'neq') return v !== f.val
+      if (f.op === 'ilike') return ilikeMatches(v, String(f.val))
       if (f.op === 'gte') return v >= f.val
       return v <= f.val
     })
@@ -93,6 +113,7 @@ function builder(table: string, kind: 'select' | 'insert' | 'update' | 'delete',
   const api: any = {
     select: (_cols?: string, o?: any) => { if (o) opts = { ...opts, ...o }; return api },
     eq: (col: string, val: any) => { filters.push({ op: 'eq', col, val }); return api },
+    ilike: (col: string, val: any) => { filters.push({ op: 'ilike', col, val }); return api },
     neq: (col: string, val: any) => { filters.push({ op: 'neq', col, val }); return api },
     gte: (col: string, val: any) => { filters.push({ op: 'gte', col, val }); return api },
     lte: (col: string, val: any) => { filters.push({ op: 'lte', col, val }); return api },
